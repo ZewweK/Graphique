@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Graphique Crypto (Google Sheets + Chart.js)</title>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- PapaParse pour parser le CSV proprement -->
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+
+  <style>
+    html, body { height:100%; margin:0; background:#0b0f19; color:#cbd5e1; }
+    .wrap { position:fixed; inset:0; padding:12px; box-sizing:border-box; }
+    #chart { width:100%; height:100%; }
+    .loading { position:absolute; top:12px; left:12px; font:14px/1.4 system-ui; opacity:0.8; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="loading" id="status">Chargement des données…</div>
+    <canvas id="chart"></canvas>
+  </div>
+
+  <script>
+  // === À ADAPTER À TA FEUILLE ===
+  const CSV_URL      = "PASTE_TON_URL_CSV_ICI";   // ex: https://docs.google.com/spreadsheets/d/e/.../pub?output=csv
+  const LABEL_COLUMN = "date";                     // ex: "date" ou "timestamp"
+  const VALUE_COLUMN = "price_usd";                // ex: "close", "price_usd", "prix"
+  const CURRENCY     = "EUR";                      // "USD" ou "EUR" (affichage tooltip)
+  const DECIMALS     = 4;                          // nombre de décimales dans le tooltip
+
+  const statusEl = document.getElementById('status');
+  const ctx = document.getElementById('chart').getContext('2d');
+  let chart; // instance Chart.js
+
+  // Utilitaire: conversion robuste string -> nombre (gère virgule/dot)
+  function toNumber(v) {
+    if (v === null || v === undefined) return NaN;
+    if (typeof v === 'number') return v;
+    return parseFloat(String(v).replace(/\s/g,'').replace(',', '.'));
+  }
+
+  // Format devise simple
+  function fmtCurrency(n) {
+    if (!isFinite(n)) return '';
+    return new Intl.NumberFormat('fr-FR', { style:'currency', currency: CURRENCY, maximumFractionDigits: DECIMALS }).format(n);
+  }
+
+  // Crée le graph type CMC: segments verts si hausse, rouges si baisse, dégradé dessous
+  function buildChart(labels, prices) {
+    const h = ctx.canvas.parentElement.clientHeight;
+    ctx.canvas.height = h;
+
+    // Séparer les segments up/down
+    const up   = prices.map((v,i)=> (i>0 && v >= prices[i-1]) ? v : null);
+    const down = prices.map((v,i)=> (i===0 || v >= prices[i-1]) ? null : v);
+
+    // Dégradés
+    const gradRed   = ctx.createLinearGradient(0,0,0,h);
+    gradRed.addColorStop(0,'rgba(239,68,68,0.30)');
+    gradRed.addColorStop(1,'rgba(239,68,68,0.00)');
+    const gradGreen = ctx.createLinearGradient(0,0,0,h);
+    gradGreen.addColorStop(0,'rgba(34,197,94,0.35)');
+    gradGreen.addColorStop(1,'rgba(34,197,94,0.00)');
+
+    chart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          { data: down, borderColor:'#ef4444', backgroundColor:gradRed,  fill:true, pointRadius:0, borderWidth:2, tension:0.3 },
+          { data: up,   borderColor:'#22c55e', backgroundColor:gradGreen, fill:true, pointRadius:0, borderWidth:2, tension:0.3 }
+        ]
+      },
+      options: {
+        responsive:true,
+        maintainAspectRatio:false,
+        plugins: {
+          legend: { display:false },
+          tooltip: {
+            mode:'index', intersect:false,
+            callbacks: {
+              label: (ctx) => fmtCurrency(ctx.parsed.y)
+            }
+          }
+        },
+        scales: {
+          x: { display:false },
+          y: {
+            display:true,
+            grid: { color:'rgba(255,255,255,0.06)' },
+            ticks:{ color:'#9aa4b2' }
+          }
+        }
+      }
+    });
+  }
+
+  // Charger & parser le CSV, puis construire labels/prices
+  function loadCsvAndDraw() {
+    Papa.parse(CSV_URL, {
+      download:true,
+      header:true,
+      dynamicTyping:false,
+      complete: (res) => {
+        const rows = res.data.filter(r => r && r[LABEL_COLUMN] !== undefined && r[VALUE_COLUMN] !== undefined);
+
+        // Labels: si timestamp ISO -> conserver AAAA-MM-JJ ; sinon la valeur brute
+        const labels = rows.map(r => {
+          const raw = String(r[LABEL_COLUMN] || '').trim();
+          // si ISO "2025-08-03T12:00:00Z" -> garder AAAA-MM-JJ
+          const m = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+          return m ? m[1] : raw;
+        });
+
+        const prices = rows.map(r => toNumber(r[VALUE_COLUMN])).map(v => isFinite(v) ? v : null);
+
+        if (!labels.length || !prices.some(isFinite)) {
+          statusEl.textContent = "Aucune donnée exploitable. Vérifie les noms de colonnes et le CSV.";
+          return;
+        }
+
+        statusEl.textContent = "";
+        buildChart(labels, prices);
+      },
+      error: (err) => {
+        statusEl.textContent = "Erreur de chargement CSV : " + err;
+      }
+    });
+  }
+
+  loadCsvAndDraw();
+  </script>
+</body>
+</html>
